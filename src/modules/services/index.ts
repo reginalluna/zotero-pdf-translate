@@ -19,8 +19,7 @@ import { BingDict } from "./bingdict";
 import { Caiyun } from "./caiyun";
 import { CambridgeDict } from "./cambridgedict";
 import { Claude } from "./claude";
-import { Codex } from "./codex";
-import { Antigravity } from "./antigravity";
+import { Codex, ClaudeCode, Antigravity } from "./cliAgents";
 import { Cnki } from "./cnki";
 import { CollinsDict } from "./collinsdict";
 import { DeeplFree, DeeplPro } from "./deepl";
@@ -63,6 +62,7 @@ const register: TranslateService[] = [
   Claude,
   Codex,
   Antigravity,
+  ClaudeCode,
   Cnki,
   CollinsDict,
   DeeplFree,

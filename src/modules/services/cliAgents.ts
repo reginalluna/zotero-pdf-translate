@@ -1,0 +1,346 @@
+import {
+  getPref,
+  getString,
+  setPref,
+  transformPromptWithContext,
+} from "../../utils";
+import { TranslateService } from "./base";
+
+// Translation through locally installed, logged-in agent CLIs: no API key is typed into Zotero.
+type ID = "codex" | "claudecode" | "antigravity";
+
+interface CliAgent {
+  id: ID;
+  bin: string;
+  helpUrl: string;
+  /** Fallback model menu until "Refresh models" reads the CLI's own list. */
+  models: string[];
+  /** Arguments for one translation; the prompt goes to stdin unless `promptAsArg`. */
+  runArgs(model: string, prompt: string): string[];
+  promptAsArg?: boolean;
+  parseOutput?(stdout: string): string;
+  loginArgs: string[];
+  statusArgs?: string[];
+  listModels?: { args: string[]; parse(stdout: string): string[] };
+}
+
+const AGENTS: CliAgent[] = [
+  {
+    id: "codex",
+    bin: "codex",
+    helpUrl: "https://github.com/openai/codex",
+    models: [
+      "gpt-6.3-astra",
+      "gpt-6.2-astra",
+      "gpt-6.2-sol",
+      "gpt-6.1-terra",
+      "gpt-6.1-sol",
+      "gpt-6-astra",
+      "gpt-6-sol",
+      "gpt-6-luna",
+      "gpt-5.6-luna",
+    ],
+    runArgs: (model) => [
+      "exec",
+      "--skip-git-repo-check",
+      "--ephemeral",
+      "--sandbox",
+      "read-only",
+      "--color",
+      "never",
+      "-c",
+      "model_reasoning_effort=low",
+      ...(model ? ["-m", model] : []),
+      "-",
+    ],
+    loginArgs: ["login"],
+    statusArgs: ["login", "status"],
+    listModels: {
+      args: ["debug", "models"],
+      parse: (out) =>
+        JSON.parse(out)
+          .models.filter((m: any) => m.visibility === "list")
+          .map((m: any) => m.slug),
+    },
+  },
+  {
+    id: "claudecode",
+    bin: "claude",
+    helpUrl: "https://docs.anthropic.com/en/docs/claude-code",
+    // Claude Code has no model-list command; these aliases follow the latest model of each tier.
+    models: ["sonnet", "opus", "haiku"],
+    runArgs: (model) => [
+      "-p",
+      "--tools",
+      "",
+      "--disable-slash-commands",
+      "--no-session-persistence",
+      "--strict-mcp-config",
+      // Without this, user hooks and plugins load and can keep the process alive after it answers.
+      "--setting-sources=",
+      "--output-format",
+      "text",
+      ...(model ? ["--model", model] : []),
+    ],
+    loginArgs: ["auth", "login"],
+    statusArgs: ["auth", "status"],
+  },
+  {
+    id: "antigravity",
+    bin: "agy",
+    helpUrl: "https://antigravity.google/docs/cli/headless",
+    models: [
+      "gemini-3.8-flash-medium",
+      "gemini-3.8-flash-high",
+      "gemini-4-hydrogen-medium",
+      "gemini-4-carbon-medium",
+      "gemini-4-neon-medium",
+      "gemini-3.1-pro-high",
+    ],
+    // agy has no documented stdin prompt mode, so the prompt is an argument (exe only, never via cmd.exe).
+    promptAsArg: true,
+    runArgs: (model, prompt) => [
+      "-p",
+      prompt,
+      "--output-format",
+      "json",
+      ...(model ? ["--model", model] : []),
+    ],
+    parseOutput(out) {
+      const obj = JSON.parse(out);
+      if (obj.status !== "SUCCESS")
+        throw `Antigravity: ${obj.error || obj.status}`;
+      return obj.response || "";
+    },
+    // agy has no login subcommand: an interactive session signs in and caches the credentials.
+    loginArgs: [],
+    listModels: {
+      args: ["models"],
+      // shortcut: takes the first slug-like token of each line; adjust if `agy models` changes its layout.
+      parse: (out) =>
+        out
+          .split("\n")
+          .map((l) => l.trim().split(/\s+/)[0])
+          .filter((s) => /^[a-z][\w.-]*\d[\w.-]*$/.test(s)),
+    },
+  },
+];
+
+function getSubprocess() {
+  return (
+    ChromeUtils.importESModule(
+      "resource://gre/modules/Subprocess.sys.mjs",
+    ) as any
+  ).Subprocess;
+}
+
+async function resolveBin(agent: CliAgent) {
+  const path = ((getPref(`${agent.id}.path`) as string) || agent.bin).trim();
+  if (/[\\/]/.test(path)) return path;
+  return await getSubprocess()
+    .pathSearch(path)
+    .catch(() => {
+      throw `${path} not found in PATH. Install it, or set its full path in the service settings.`;
+    });
+}
+
+async function runCli(agent: CliAgent, args: string[], stdin?: string) {
+  const Subprocess = getSubprocess();
+  let command = await resolveBin(agent);
+  if (/\.(cmd|bat)$/i.test(command)) {
+    if (agent.promptAsArg) {
+      throw `Set the path to the ${agent.bin} executable (.exe): user text must not pass through cmd.exe.`;
+    }
+    // shortcut: npm .cmd shims run through cmd.exe, which breaks on paths with spaces; point the path at the .exe if it fails.
+    args = ["/d", "/c", command, ...args];
+    command = await Subprocess.pathSearch("cmd.exe");
+  }
+  const proc = await Subprocess.call({
+    command,
+    arguments: args,
+    // Empty working dir keeps the agent from loading a project's AGENTS.md / CLAUDE.md.
+    workdir: Zotero.getTempDirectory().path,
+    environmentAppend: true,
+    stderr: "pipe",
+  });
+  if (stdin !== undefined) await proc.stdin.write(stdin);
+  await proc.stdin.close();
+  const readAll = async (pipe: any) => {
+    let text = "";
+    let chunk: string;
+    while ((chunk = await pipe.readString())) text += chunk;
+    return text;
+  };
+  // Drain both pipes together so a full stderr buffer cannot block the process.
+  const [stdout, stderr] = await Promise.all([
+    readAll(proc.stdout),
+    readAll(proc.stderr),
+  ]);
+  const { exitCode } = await proc.wait();
+  return { exitCode, stdout, stderr };
+}
+
+function tail(text: string) {
+  return text.trim().split("\n").slice(-3).join(" ");
+}
+
+/** Opens the CLI's sign-in in a visible terminal, because the CLIs may ask for input there. */
+async function openLoginTerminal(agent: CliAgent) {
+  const Subprocess = getSubprocess();
+  const bin = await resolveBin(agent);
+  if (Zotero.isWin) {
+    await Subprocess.call({
+      command: await Subprocess.pathSearch("cmd.exe"),
+      arguments: [
+        "/c",
+        "start",
+        agent.bin,
+        "cmd.exe",
+        "/k",
+        bin,
+        ...agent.loginArgs,
+      ],
+    });
+  } else if (Zotero.isMac) {
+    const line = [bin, ...agent.loginArgs]
+      .map((a) => `'${a.replace(/'/g, `'\\''`)}'`)
+      .join(" ");
+    const script = `tell application "Terminal" to do script "${line.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+    await Subprocess.call({
+      command: "/usr/bin/osascript",
+      arguments: [
+        "-e",
+        script,
+        "-e",
+        'tell application "Terminal" to activate',
+      ],
+    });
+  } else {
+    await Subprocess.call({
+      command: await Subprocess.pathSearch("x-terminal-emulator"),
+      arguments: ["-e", bin, ...agent.loginArgs],
+    });
+  }
+}
+
+function alert(agent: CliAgent, text: string) {
+  Services.prompt.alert(null as any, getString(`service-${agent.id}`), text);
+}
+
+function createCliService(agent: CliAgent): TranslateService {
+  const { id } = agent;
+  return {
+    id,
+    type: "sentence",
+    helpUrl: agent.helpUrl,
+    requireExternalConfig: true,
+
+    async translate(data) {
+      const model = ((getPref(`${id}.model`) as string) || "").trim();
+      if (/[&|<>^%"\r\n]/.test(model)) throw `Invalid model name: ${model}`;
+      const prompt = transformPromptWithContext(
+        `${id}.prompt`,
+        data.langfrom,
+        data.langto,
+        data.raw,
+        data,
+      );
+
+      data.result = getString("status-translating");
+      addon.api.getTemporaryRefreshHandler({ task: data })();
+
+      const { exitCode, stdout, stderr } = await runCli(
+        agent,
+        agent.runArgs(model, prompt),
+        agent.promptAsArg ? undefined : prompt,
+      );
+      if (exitCode !== 0) {
+        throw `${agent.bin} exited with code ${exitCode}: ${tail(stderr || stdout)}`;
+      }
+      // Headless modes print only the final answer to stdout; progress goes to stderr.
+      data.result = (
+        agent.parseOutput ? agent.parseOutput(stdout) : stdout
+      ).trim();
+    },
+
+    config(settings) {
+      const current = (getPref(`${id}.model`) as string) || "";
+      const stored = ((getPref(`${id}.models`) as string) || "")
+        .split(",")
+        .filter(Boolean);
+      const models = [
+        ...new Set([
+          ...(stored.length ? stored : ["", ...agent.models]),
+          current,
+        ]),
+      ];
+      settings
+        .addSelectSetting({
+          prefKey: `${id}.model`,
+          nameKey: "service-cli-dialog-model",
+          options: models.map((m) => ({
+            value: m,
+            label: m || getString("service-cli-model-default"),
+          })),
+        })
+        .addTextAreaSetting({
+          prefKey: `${id}.prompt`,
+          nameKey: "service-chatgpt-dialog-prompt",
+          placeholder: getString("service-chatgpt-dialog-prompt"),
+        })
+        .addTextSetting({
+          prefKey: `${id}.path`,
+          nameKey: "service-cli-dialog-path",
+        })
+        .addButton(getString("service-cli-dialog-login"), "login", {
+          noClose: true,
+          callback: () =>
+            openLoginTerminal(agent).catch((e) => alert(agent, String(e))),
+        });
+
+      if (agent.statusArgs) {
+        const statusArgs = agent.statusArgs;
+        settings.addButton(getString("service-cli-dialog-status"), "status", {
+          noClose: true,
+          callback: async () => {
+            try {
+              const r = await runCli(agent, statusArgs);
+              alert(
+                agent,
+                (r.stdout + r.stderr).trim() || `exit code ${r.exitCode}`,
+              );
+            } catch (e) {
+              alert(agent, String(e));
+            }
+          },
+        });
+      }
+
+      if (agent.listModels) {
+        const { args, parse } = agent.listModels;
+        settings.addButton(getString("service-cli-dialog-refresh"), "refresh", {
+          noClose: true,
+          callback: async () => {
+            try {
+              const r = await runCli(agent, args);
+              if (r.exitCode !== 0) throw tail(r.stderr || r.stdout);
+              const list = parse(r.stdout);
+              if (!list.length) throw "No models found in the CLI output.";
+              setPref(`${id}.models`, ["", ...list].join(","));
+              alert(
+                agent,
+                getString("service-cli-models-refreshed", {
+                  args: { count: list.length },
+                }),
+              );
+            } catch (e) {
+              alert(agent, String(e));
+            }
+          },
+        });
+      }
+    },
+  };
+}
+
+export const [Codex, ClaudeCode, Antigravity] = AGENTS.map(createCliService);

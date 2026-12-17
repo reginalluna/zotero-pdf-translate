@@ -113,13 +113,16 @@ declare namespace _ZoteroTypes {
       "customGPT3.temperature": string;
       "codex.path": string;
       "codex.model": string;
+      "codex.models": string;
       "codex.prompt": string;
-      "antigravity.endPoint": string;
+      "claudecode.path": string;
+      "claudecode.model": string;
+      "claudecode.models": string;
+      "claudecode.prompt": string;
+      "antigravity.path": string;
       "antigravity.model": string;
-      "antigravity.temperature": string;
+      "antigravity.models": string;
       "antigravity.prompt": string;
-      "antigravity.stream": boolean;
-      "antigravity.customParams": string;
     };
   }
 }

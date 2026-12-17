@@ -130,21 +130,24 @@ pref("__prefsPrefix__.nllb.serveendpoint", "http://localhost:6060");
 pref("__prefsPrefix__.customGPT1.temperature", "1.0");
 pref("__prefsPrefix__.customGPT2.temperature", "1.0");
 pref("__prefsPrefix__.customGPT3.temperature", "1.0");
-pref("__prefsPrefix__.codex.path", "codex");
+pref("__prefsPrefix__.codex.path", "");
 pref("__prefsPrefix__.codex.model", "");
+pref("__prefsPrefix__.codex.models", "");
 pref(
   "__prefsPrefix__.codex.prompt",
   "As an academic expert with specialized knowledge in various fields, please provide a proficient and precise translation from ${langFrom} to ${langTo} of the academic text enclosed in 🔤. It is crucial to maintaining the original phrase or sentence and ensure accuracy while utilizing the appropriate language. The text is as follows:  🔤 ${sourceText} 🔤  Please provide the translated result without any additional explanation and remove 🔤.",
 );
+pref("__prefsPrefix__.claudecode.path", "");
+pref("__prefsPrefix__.claudecode.model", "sonnet");
+pref("__prefsPrefix__.claudecode.models", "");
 pref(
-  "__prefsPrefix__.antigravity.endPoint",
-  "http://127.0.0.1:8045/v1/chat/completions",
+  "__prefsPrefix__.claudecode.prompt",
+  "As an academic expert with specialized knowledge in various fields, please provide a proficient and precise translation from ${langFrom} to ${langTo} of the academic text enclosed in 🔤. It is crucial to maintaining the original phrase or sentence and ensure accuracy while utilizing the appropriate language. The text is as follows:  🔤 ${sourceText} 🔤  Please provide the translated result without any additional explanation and remove 🔤.",
 );
-pref("__prefsPrefix__.antigravity.model", "gemini-3-flash");
-pref("__prefsPrefix__.antigravity.temperature", "1.0");
+pref("__prefsPrefix__.antigravity.path", "");
+pref("__prefsPrefix__.antigravity.model", "");
+pref("__prefsPrefix__.antigravity.models", "");
 pref(
   "__prefsPrefix__.antigravity.prompt",
   "As an academic expert with specialized knowledge in various fields, please provide a proficient and precise translation from ${langFrom} to ${langTo} of the academic text enclosed in 🔤. It is crucial to maintaining the original phrase or sentence and ensure accuracy while utilizing the appropriate language. The text is as follows:  🔤 ${sourceText} 🔤  Please provide the translated result without any additional explanation and remove 🔤.",
 );
-pref("__prefsPrefix__.antigravity.stream", true);
-pref("__prefsPrefix__.antigravity.customParams", "");
