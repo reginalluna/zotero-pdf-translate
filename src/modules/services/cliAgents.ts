@@ -226,6 +226,11 @@ async function runCli(agent: CliAgent, args: string[], stdin?: string) {
     args = ["/d", "/c", command, ...args];
     command = cmdExe();
   }
+  // Windows names it "Path"; setting "PATH" beside it would put two PATH entries in the child's environment.
+  const pathKey =
+    Object.keys(Subprocess.getEnvironment()).find(
+      (k) => k.toUpperCase() === "PATH",
+    ) || "PATH";
   const proc = await Subprocess.call({
     command,
     arguments: args,
@@ -233,9 +238,13 @@ async function runCli(agent: CliAgent, args: string[], stdin?: string) {
     workdir: Zotero.getTempDirectory().path,
     environmentAppend: true,
     environment: {
-      PATH: [binDir, Services.env.get("PATH")].join(Zotero.isWin ? ";" : ":"),
+      [pathKey]: [binDir, Services.env.get("PATH")].join(
+        Zotero.isWin ? ";" : ":",
+      ),
     },
     stderr: "pipe",
+  }).catch((e: any) => {
+    throw `Could not start ${command}: ${errorText(e)}`;
   });
   if (stdin !== undefined) await proc.stdin.write(stdin);
   await proc.stdin.close();
@@ -252,6 +261,21 @@ async function runCli(agent: CliAgent, args: string[], stdin?: string) {
   ]);
   const { exitCode } = await proc.wait();
   return { exitCode, stdout, stderr };
+}
+
+/** Subprocess rejects with plain objects ({ message, errorCode }), which String() turns into "[object Object]". */
+function errorText(e: any): string {
+  if (typeof e === "string") return e;
+  if (e?.message) {
+    return e.errorCode === undefined
+      ? e.message
+      : `${e.message} (code ${e.errorCode})`;
+  }
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return String(e);
+  }
 }
 
 function tail(text: string) {
@@ -322,7 +346,7 @@ async function refreshStatus(agent: CliAgent, show: (t: string) => void) {
         : getString("service-cli-status-signed-out"),
     );
   } catch (e) {
-    show(String(e));
+    show(errorText(e));
   }
 }
 
@@ -340,7 +364,7 @@ async function signIn(agent: CliAgent, show: (t: string) => void) {
     await refreshStatus(agent, show);
     if (r.exitCode !== 0) show(tail(r.stderr || r.stdout));
   } catch (e) {
-    show(String(e));
+    show(errorText(e));
   }
 }
 
@@ -397,12 +421,18 @@ function createCliService(agent: CliAgent): TranslateService {
       settings.addStaticRow(getString("service-cli-dialog-account"), {
         tag: "div",
         namespace: "html",
-        styles: { display: "flex", alignItems: "center", gap: "12px" },
+        styles: {
+          display: "flex",
+          alignItems: "center",
+          gap: "12px",
+          width: "-moz-available",
+        },
         children: [
           {
             tag: "span",
             namespace: "html",
             id: statusId,
+            styles: { flex: "1" },
             properties: {
               textContent: getString(
                 agent.status
@@ -415,6 +445,7 @@ function createCliService(agent: CliAgent): TranslateService {
             tag: "button",
             namespace: "html",
             attributes: { type: "button" },
+            styles: { flexShrink: "0", whiteSpace: "nowrap" },
             properties: { textContent: getString("service-cli-dialog-login") },
             listeners: [{ type: "click", listener: () => signIn(agent, show) }],
           },
@@ -459,7 +490,7 @@ function createCliService(agent: CliAgent): TranslateService {
                 }),
               );
             } catch (e) {
-              alert(agent, String(e));
+              alert(agent, errorText(e));
             }
           },
         });
