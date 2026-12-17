@@ -111,6 +111,15 @@ declare namespace _ZoteroTypes {
       "customGPT1.temperature": string;
       "customGPT2.temperature": string;
       "customGPT3.temperature": string;
+      "codex.path": string;
+      "codex.model": string;
+      "codex.prompt": string;
+      "antigravity.endPoint": string;
+      "antigravity.model": string;
+      "antigravity.temperature": string;
+      "antigravity.prompt": string;
+      "antigravity.stream": boolean;
+      "antigravity.customParams": string;
     };
   }
 }

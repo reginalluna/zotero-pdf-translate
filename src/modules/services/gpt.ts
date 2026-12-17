@@ -124,7 +124,7 @@ function parseNonStreamResponse(obj: any): string {
   return "";
 }
 
-const gptTranslate = async function (
+export const gptTranslate = async function (
   apiURL: string,
   model: string,
   temperature: number,
