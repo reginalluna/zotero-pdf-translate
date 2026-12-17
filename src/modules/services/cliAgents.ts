@@ -20,7 +20,15 @@ interface CliAgent {
   promptAsArg?: boolean;
   parseOutput?(stdout: string): string;
   loginArgs: string[];
-  statusArgs?: string[];
+  /** Sign-in check; `parse` returns who is signed in, or null. Without it, sign-in opens a terminal. */
+  status?: {
+    args: string[];
+    parse(r: {
+      exitCode: number;
+      stdout: string;
+      stderr: string;
+    }): string | null;
+  };
   listModels?: { args: string[]; parse(stdout: string): string[] };
 }
 
@@ -54,7 +62,14 @@ const AGENTS: CliAgent[] = [
       "-",
     ],
     loginArgs: ["login"],
-    statusArgs: ["login", "status"],
+    status: {
+      args: ["login", "status"],
+      // Prints e.g. "Logged in using ChatGPT"; exits non-zero when signed out.
+      parse: (r) =>
+        r.exitCode === 0
+          ? /using (.+)/.exec(r.stdout + r.stderr)?.[1].trim() || "Codex"
+          : null,
+    },
     listModels: {
       args: ["debug", "models"],
       parse: (out) =>
@@ -83,7 +98,13 @@ const AGENTS: CliAgent[] = [
       ...(model ? ["--model", model] : []),
     ],
     loginArgs: ["auth", "login"],
-    statusArgs: ["auth", "status"],
+    status: {
+      args: ["auth", "status"],
+      parse: (r) => {
+        const s = JSON.parse(r.stdout);
+        return s.loggedIn ? s.email || s.authMethod || "Claude" : null;
+      },
+    },
   },
   {
     id: "antigravity",
@@ -280,6 +301,49 @@ function alert(agent: CliAgent, text: string) {
   Services.prompt.alert(null as any, getString(`service-${agent.id}`), text);
 }
 
+/** Waits for an element of the settings window, which opens after `config` runs. */
+async function findElement(elementId: string) {
+  for (let i = 0; i < 50; i++) {
+    for (const win of Services.wm.getEnumerator(null as any) as any) {
+      const el = (win as Window).document?.getElementById(elementId);
+      if (el) return el;
+    }
+    await Zotero.Promise.delay(100);
+  }
+  return null;
+}
+
+async function refreshStatus(agent: CliAgent, show: (t: string) => void) {
+  try {
+    const who = agent.status!.parse(await runCli(agent, agent.status!.args));
+    show(
+      who
+        ? getString("service-cli-status-signed-in", { args: { who } })
+        : getString("service-cli-status-signed-out"),
+    );
+  } catch (e) {
+    show(String(e));
+  }
+}
+
+async function signIn(agent: CliAgent, show: (t: string) => void) {
+  try {
+    if (!agent.status) {
+      await openLoginTerminal(agent);
+      show(getString("service-cli-status-terminal"));
+      return;
+    }
+    show(getString("service-cli-status-waiting"));
+    // The CLI opens the browser itself and exits once the sign-in redirect arrives.
+    // shortcut: an abandoned browser sign-in leaves the CLI waiting until Zotero quits; add a kill timer if that bites.
+    const r = await runCli(agent, agent.loginArgs);
+    await refreshStatus(agent, show);
+    if (r.exitCode !== 0) show(tail(r.stderr || r.stdout));
+  } catch (e) {
+    show(String(e));
+  }
+}
+
 function createCliService(agent: CliAgent): TranslateService {
   const { id } = agent;
   return {
@@ -327,6 +391,37 @@ function createCliService(agent: CliAgent): TranslateService {
           current,
         ]),
       ];
+      const statusId = `${id}-cli-account-status`;
+      const show = (text: string) =>
+        findElement(statusId).then((el) => el && (el.textContent = text));
+      settings.addStaticRow(getString("service-cli-dialog-account"), {
+        tag: "div",
+        namespace: "html",
+        styles: { display: "flex", alignItems: "center", gap: "12px" },
+        children: [
+          {
+            tag: "span",
+            namespace: "html",
+            id: statusId,
+            properties: {
+              textContent: getString(
+                agent.status
+                  ? "service-cli-status-checking"
+                  : "service-cli-status-unknown",
+              ),
+            },
+          },
+          {
+            tag: "button",
+            namespace: "html",
+            attributes: { type: "button" },
+            properties: { textContent: getString("service-cli-dialog-login") },
+            listeners: [{ type: "click", listener: () => signIn(agent, show) }],
+          },
+        ],
+      });
+      if (agent.status) refreshStatus(agent, show);
+
       settings
         .addSelectSetting({
           prefKey: `${id}.model`,
@@ -344,30 +439,7 @@ function createCliService(agent: CliAgent): TranslateService {
         .addTextSetting({
           prefKey: `${id}.path`,
           nameKey: "service-cli-dialog-path",
-        })
-        .addButton(getString("service-cli-dialog-login"), "login", {
-          noClose: true,
-          callback: () =>
-            openLoginTerminal(agent).catch((e) => alert(agent, String(e))),
         });
-
-      if (agent.statusArgs) {
-        const statusArgs = agent.statusArgs;
-        settings.addButton(getString("service-cli-dialog-status"), "status", {
-          noClose: true,
-          callback: async () => {
-            try {
-              const r = await runCli(agent, statusArgs);
-              alert(
-                agent,
-                (r.stdout + r.stderr).trim() || `exit code ${r.exitCode}`,
-              );
-            } catch (e) {
-              alert(agent, String(e));
-            }
-          },
-        });
-      }
 
       if (agent.listModels) {
         const { args, parse } = agent.listModels;
