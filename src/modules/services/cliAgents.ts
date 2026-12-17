@@ -231,11 +231,14 @@ async function runCli(agent: CliAgent, args: string[], stdin?: string) {
     Object.keys(Subprocess.getEnvironment()).find(
       (k) => k.toUpperCase() === "PATH",
     ) || "PATH";
+  // A missing working dir makes Windows refuse to start any process, and Zotero's
+  // temp dir is not always created; so use our own, empty so no AGENTS.md / CLAUDE.md loads.
+  const workdir = PathUtils.join(PathUtils.tempDir, "zotero-pdf-translate-cli");
+  await IOUtils.makeDirectory(workdir, { ignoreExisting: true });
   const proc = await Subprocess.call({
     command,
     arguments: args,
-    // Empty working dir keeps the agent from loading a project's AGENTS.md / CLAUDE.md.
-    workdir: Zotero.getTempDirectory().path,
+    workdir,
     environmentAppend: true,
     environment: {
       [pathKey]: [binDir, Services.env.get("PATH")].join(
