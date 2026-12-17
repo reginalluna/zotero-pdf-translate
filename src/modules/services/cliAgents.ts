@@ -134,26 +134,76 @@ function getSubprocess() {
   ).Subprocess;
 }
 
+/** Directories to search for CLIs. Zotero's own PATH is fixed at launch and, from the macOS Dock, minimal. */
+function searchDirs(): string[] {
+  const env = (name: string) => Services.env.get(name);
+  const dirs = env("PATH").split(Zotero.isWin ? ";" : ":");
+  const home = env("HOME") || env("USERPROFILE");
+  if (Zotero.isWin) {
+    try {
+      // The registry holds the current user PATH, so CLIs installed after Zotero started are found too.
+      const key = (Components.classes as any)[
+        "@mozilla.org/windows-registry-key;1"
+      ].createInstance(Components.interfaces.nsIWindowsRegKey);
+      key.open(key.ROOT_KEY_CURRENT_USER, "Environment", key.ACCESS_READ);
+      if (key.hasValue("Path")) {
+        dirs.push(
+          ...key
+            .readStringValue("Path")
+            .replace(/%([^%]+)%/g, (m: string, v: string) => env(v) || m)
+            .split(";"),
+        );
+      }
+      key.close();
+    } catch {
+      // Registry unavailable: fall back to the inherited PATH.
+    }
+    dirs.push(`${env("APPDATA")}\\npm`, `${home}\\.local\\bin`);
+  } else {
+    dirs.push(
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      `${home}/.local/bin`,
+      `${home}/.npm-global/bin`,
+    );
+  }
+  return [...new Set(dirs.map((d) => d.trim()).filter(Boolean))];
+}
+
 async function resolveBin(agent: CliAgent) {
   const path = ((getPref(`${agent.id}.path`) as string) || agent.bin).trim();
   if (/[\\/]/.test(path)) return path;
-  return await getSubprocess()
-    .pathSearch(path)
-    .catch(() => {
-      throw `${path} not found in PATH. Install it, or set its full path in the service settings.`;
-    });
+  // On Windows skip the extensionless npm shell shim: only .exe/.cmd/.bat can be launched.
+  const exts = Zotero.isWin ? [".exe", ".cmd", ".bat"] : [""];
+  for (const dir of searchDirs()) {
+    for (const ext of exts) {
+      try {
+        const full = PathUtils.join(dir, path + ext);
+        if (await IOUtils.exists(full)) return full;
+      } catch {
+        // Malformed PATH entry.
+      }
+    }
+  }
+  throw `${path} not found. Install it, or set its full path in the service settings.`;
+}
+
+function cmdExe() {
+  return Services.env.get("ComSpec") || "C:\\Windows\\System32\\cmd.exe";
 }
 
 async function runCli(agent: CliAgent, args: string[], stdin?: string) {
   const Subprocess = getSubprocess();
   let command = await resolveBin(agent);
+  // Node-based shims need `node`, which usually sits beside them but may be missing from Zotero's PATH.
+  const binDir = PathUtils.parent(command) || "";
   if (/\.(cmd|bat)$/i.test(command)) {
     if (agent.promptAsArg) {
       throw `Set the path to the ${agent.bin} executable (.exe): user text must not pass through cmd.exe.`;
     }
     // shortcut: npm .cmd shims run through cmd.exe, which breaks on paths with spaces; point the path at the .exe if it fails.
     args = ["/d", "/c", command, ...args];
-    command = await Subprocess.pathSearch("cmd.exe");
+    command = cmdExe();
   }
   const proc = await Subprocess.call({
     command,
@@ -161,6 +211,9 @@ async function runCli(agent: CliAgent, args: string[], stdin?: string) {
     // Empty working dir keeps the agent from loading a project's AGENTS.md / CLAUDE.md.
     workdir: Zotero.getTempDirectory().path,
     environmentAppend: true,
+    environment: {
+      PATH: [binDir, Services.env.get("PATH")].join(Zotero.isWin ? ";" : ":"),
+    },
     stderr: "pipe",
   });
   if (stdin !== undefined) await proc.stdin.write(stdin);
@@ -190,7 +243,7 @@ async function openLoginTerminal(agent: CliAgent) {
   const bin = await resolveBin(agent);
   if (Zotero.isWin) {
     await Subprocess.call({
-      command: await Subprocess.pathSearch("cmd.exe"),
+      command: cmdExe(),
       arguments: [
         "/c",
         "start",
