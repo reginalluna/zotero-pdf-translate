@@ -138,8 +138,6 @@ export type FluentMessageId =
   | 'service-cli-status-checking'
   | 'service-cli-status-signed-in'
   | 'service-cli-status-signed-out'
-  | 'service-cli-status-terminal'
-  | 'service-cli-status-unknown'
   | 'service-cli-status-waiting'
   | 'service-cnki'
   | 'service-cnki-dialog-regex'

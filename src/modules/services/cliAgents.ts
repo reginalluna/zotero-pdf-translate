@@ -20,8 +20,8 @@ interface CliAgent {
   promptAsArg?: boolean;
   parseOutput?(stdout: string): string;
   loginArgs: string[];
-  /** Sign-in check; `parse` returns who is signed in, or null. Without it, sign-in opens a terminal. */
-  status?: {
+  /** Sign-in check; `parse` returns who is signed in, or null. */
+  status: {
     args: string[];
     parse(r: {
       exitCode: number;
@@ -111,12 +111,13 @@ const AGENTS: CliAgent[] = [
     bin: "agy",
     helpUrl: "https://antigravity.google/docs/cli/headless",
     models: [
-      "gemini-3.8-flash-medium",
-      "gemini-3.8-flash-high",
-      "gemini-4-hydrogen-medium",
-      "gemini-4-carbon-medium",
+      // Ids from `agy models` (v1.6); Refresh models replaces this list with the live one.
       "gemini-4-neon-medium",
-      "gemini-3.1-pro-high",
+      "gemini-4-neon-low",
+      "gemini-4-carbon-medium",
+      "gemini-4-hydrogen-medium",
+      "claude-sonnet-5-5-medium",
+      "claude-opus-5-5-medium",
     ],
     // agy has no documented stdin prompt mode, so the prompt is an argument (exe only, never via cmd.exe).
     promptAsArg: true,
@@ -133,16 +134,24 @@ const AGENTS: CliAgent[] = [
         throw `Antigravity: ${obj.error || obj.status}`;
       return obj.response || "";
     },
-    // agy has no login subcommand: an interactive session signs in and caches the credentials.
-    loginArgs: [],
+    loginArgs: ["login"],
+    status: {
+      args: ["login", "--status"],
+      // Prints e.g. "Signed in as name@gmail.com (Google OAuth)."; exits 1 when signed out.
+      parse: (r) =>
+        r.exitCode === 0
+          ? /Signed in as (\S+)/.exec(r.stdout + r.stderr)?.[1] || "Google"
+          : null,
+    },
     listModels: {
       args: ["models"],
-      // shortcut: takes the first slug-like token of each line; adjust if `agy models` changes its layout.
+      // Lines are "<id>\t<display name>", after a "Fetching available models..." line.
       parse: (out) =>
         out
           .split("\n")
-          .map((l) => l.trim().split(/\s+/)[0])
-          .filter((s) => /^[a-z][\w.-]*\d[\w.-]*$/.test(s)),
+          .filter((l) => l.includes("\t"))
+          .map((l) => l.split("\t")[0].trim())
+          .filter(Boolean),
     },
   },
 ];
@@ -285,45 +294,6 @@ function tail(text: string) {
   return text.trim().split("\n").slice(-3).join(" ");
 }
 
-/** Opens the CLI's sign-in in a visible terminal, because the CLIs may ask for input there. */
-async function openLoginTerminal(agent: CliAgent) {
-  const Subprocess = getSubprocess();
-  const bin = await resolveBin(agent);
-  if (Zotero.isWin) {
-    await Subprocess.call({
-      command: cmdExe(),
-      arguments: [
-        "/c",
-        "start",
-        agent.bin,
-        "cmd.exe",
-        "/k",
-        bin,
-        ...agent.loginArgs,
-      ],
-    });
-  } else if (Zotero.isMac) {
-    const line = [bin, ...agent.loginArgs]
-      .map((a) => `'${a.replace(/'/g, `'\\''`)}'`)
-      .join(" ");
-    const script = `tell application "Terminal" to do script "${line.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-    await Subprocess.call({
-      command: "/usr/bin/osascript",
-      arguments: [
-        "-e",
-        script,
-        "-e",
-        'tell application "Terminal" to activate',
-      ],
-    });
-  } else {
-    await Subprocess.call({
-      command: await Subprocess.pathSearch("x-terminal-emulator"),
-      arguments: ["-e", bin, ...agent.loginArgs],
-    });
-  }
-}
-
 function alert(agent: CliAgent, text: string) {
   Services.prompt.alert(null as any, getString(`service-${agent.id}`), text);
 }
@@ -342,7 +312,7 @@ async function findElement(elementId: string) {
 
 async function refreshStatus(agent: CliAgent, show: (t: string) => void) {
   try {
-    const who = agent.status!.parse(await runCli(agent, agent.status!.args));
+    const who = agent.status.parse(await runCli(agent, agent.status.args));
     show(
       who
         ? getString("service-cli-status-signed-in", { args: { who } })
@@ -355,11 +325,6 @@ async function refreshStatus(agent: CliAgent, show: (t: string) => void) {
 
 async function signIn(agent: CliAgent, show: (t: string) => void) {
   try {
-    if (!agent.status) {
-      await openLoginTerminal(agent);
-      show(getString("service-cli-status-terminal"));
-      return;
-    }
     show(getString("service-cli-status-waiting"));
     // The CLI opens the browser itself and exits once the sign-in redirect arrives.
     // shortcut: an abandoned browser sign-in leaves the CLI waiting until Zotero quits; add a kill timer if that bites.
@@ -437,11 +402,7 @@ function createCliService(agent: CliAgent): TranslateService {
             id: statusId,
             styles: { flex: "1" },
             properties: {
-              textContent: getString(
-                agent.status
-                  ? "service-cli-status-checking"
-                  : "service-cli-status-unknown",
-              ),
+              textContent: getString("service-cli-status-checking"),
             },
           },
           {
@@ -454,7 +415,7 @@ function createCliService(agent: CliAgent): TranslateService {
           },
         ],
       });
-      if (agent.status) refreshStatus(agent, show);
+      refreshStatus(agent, show);
 
       settings
         .addSelectSetting({
