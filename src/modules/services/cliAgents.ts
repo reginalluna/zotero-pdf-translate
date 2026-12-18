@@ -116,6 +116,8 @@ const AGENTS: CliAgent[] = [
     helpUrl: "https://antigravity.google/docs/cli/headless",
     models: [
       // Ids from `agy models` (v1.6); Refresh models replaces this list with the live one.
+      // Fastest in a Dec 2026 timing (~7 s model time; agy startup adds ~8 s to every model).
+      "gemini-4-hydrogen-low",
       "gemini-4-neon-medium",
       "gemini-4-neon-low",
       "gemini-4-carbon-medium",

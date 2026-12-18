@@ -145,7 +145,7 @@ pref(
   "As an academic expert with specialized knowledge in various fields, please provide a proficient and precise translation from ${langFrom} to ${langTo} of the academic text enclosed in 🔤. It is crucial to maintaining the original phrase or sentence and ensure accuracy while utilizing the appropriate language. The text is as follows:  🔤 ${sourceText} 🔤  Please provide the translated result without any additional explanation and remove 🔤.",
 );
 pref("__prefsPrefix__.antigravity.path", "");
-pref("__prefsPrefix__.antigravity.model", "");
+pref("__prefsPrefix__.antigravity.model", "gemini-4-hydrogen-low");
 pref("__prefsPrefix__.antigravity.models", "");
 pref(
   "__prefsPrefix__.antigravity.prompt",
