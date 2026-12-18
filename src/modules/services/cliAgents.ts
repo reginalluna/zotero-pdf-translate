@@ -5,6 +5,7 @@ import {
   transformPromptWithContext,
 } from "../../utils";
 import { TranslateService } from "./base";
+import { codexDirectTranslate } from "./codexDirect";
 
 // Translation through locally installed, logged-in agent CLIs: no API key is typed into Zotero.
 type ID = "codex" | "claudecode" | "antigravity";
@@ -19,6 +20,8 @@ interface CliAgent {
   runArgs(model: string, prompt: string): string[];
   promptAsArg?: boolean;
   parseOutput?(stdout: string): string;
+  /** Faster path that calls the model with the CLI's sign-in; the CLI is the fallback. */
+  direct?: typeof codexDirectTranslate;
   loginArgs: string[];
   /** Sign-in check; `parse` returns who is signed in, or null. */
   status: {
@@ -61,6 +64,7 @@ const AGENTS: CliAgent[] = [
       ...(model ? ["-m", model] : []),
       "-",
     ],
+    direct: codexDirectTranslate,
     loginArgs: ["login"],
     status: {
       args: ["login", "status"],
@@ -356,7 +360,20 @@ function createCliService(agent: CliAgent): TranslateService {
       );
 
       data.result = getString("status-translating");
-      addon.api.getTemporaryRefreshHandler({ task: data })();
+      const refresh = addon.api.getTemporaryRefreshHandler({ task: data });
+      refresh();
+
+      if (agent.direct) {
+        try {
+          await agent.direct(data, model, prompt, refresh);
+          return;
+        } catch (e) {
+          // e.g. expired sign-in or a changed endpoint: the CLI refreshes its sign-in and still works.
+          ztoolkit.log(`${id}: direct call failed, using the CLI`, e);
+          data.result = getString("status-translating");
+          refresh();
+        }
+      }
 
       const { exitCode, stdout, stderr } = await runCli(
         agent,
