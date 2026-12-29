@@ -36,8 +36,9 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
   };
   ctx._globalThis = ctx;
 
+  // Zotero 11 refuses jar:file: URLs here, so use the registered chrome:// one
   Services.scriptloader.loadSubScript(
-    `${rootURI}/chrome/content/scripts/__addonRef__.js`,
+    "chrome://__addonRef__/content/scripts/__addonRef__.js",
     ctx,
   );
 }

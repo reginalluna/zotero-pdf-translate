@@ -1,3 +1,5 @@
+import { getTopWindow } from "../utils/window";
+
 const concatKey = Zotero.isMac ? "Meta" : "Control";
 
 export function registerShortcuts() {
@@ -10,16 +12,20 @@ export function registerShortcuts() {
     if (data.type === "keyup") {
       addon.data.translate.concatKey = false;
       if (data.keyboard?.equals("accel,T")) {
-        const isReaderWindow =
-          ev.target?.ownerGlobal?.location?.href ===
-          "chrome://zotero/content/reader.xhtml";
-        if (!isReaderWindow) {
-          addon.hooks.onShortcuts(
-            Zotero.getMainWindow().Zotero_Tabs.selectedType,
-          );
-        } else {
-          addon.hooks.onShortcuts("reader");
+        const win = getTopWindow((ev.target as Node | null)?.ownerDocument);
+        const tabs = win?.Zotero_Tabs;
+        if (!tabs) {
+          // Separate reader windows have no tabs before Zotero 11
+          if (win?.location?.href === "chrome://zotero/content/reader.xhtml") {
+            addon.hooks.onShortcuts("reader");
+          }
+          return;
         }
+        addon.hooks.onShortcuts(
+          // Zotero 11 can have several library tabs
+          (tabs as any).selectedIsLibrary ? "library" : tabs.selectedType,
+          win,
+        );
       }
     }
   });

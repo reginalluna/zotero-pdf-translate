@@ -4,6 +4,15 @@ import { getString } from "../utils/locale";
 import { getPref, setPref } from "../utils/prefs";
 import { addTranslateTask, getLastTranslateTask } from "../utils/task";
 import { slice } from "../utils/str";
+import { getTopWindow } from "../utils/window";
+
+function getActiveNoteEditor(doc: Document) {
+  // Separate reader windows have no context pane before Zotero 11
+  const pane =
+    getTopWindow(doc)?.ZoteroContextPane ??
+    Zotero.getMainWindow()?.ZoteroContextPane;
+  return pane?.activeEditor;
+}
 
 export function updateReaderPopup() {
   const popup = addon.data.popup.currentPopup;
@@ -106,10 +115,7 @@ export function updateReaderPopup() {
   }px`;
 
   const enableAddToNote = getPref("enableNote") as boolean;
-  if (
-    !Zotero.getMainWindow().ZoteroContextPane.activeEditor ||
-    !enableAddToNote
-  ) {
+  if (!getActiveNoteEditor(popup.ownerDocument) || !enableAddToNote) {
     updateHidden(addToNoteButton, true);
   }
 
@@ -128,8 +134,6 @@ export function buildReaderPopup(
     `${config.addonRef}-prefix`,
     `${config.addonRef}-${reader._instanceID}`,
   );
-
-  const ZoteroContextPane = Zotero.getMainWindow().ZoteroContextPane;
 
   const colors = popup.querySelector(".colors") as HTMLDivElement;
   colors.style.width = "100%";
@@ -293,8 +297,7 @@ export function buildReaderPopup(
             {
               type: "click",
               listener: async (ev) => {
-                const noteEditor =
-                  ZoteroContextPane && ZoteroContextPane.activeEditor;
+                const noteEditor = getActiveNoteEditor(doc);
                 if (!noteEditor) {
                   return;
                 }

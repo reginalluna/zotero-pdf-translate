@@ -62,6 +62,10 @@ async function onStartup() {
 
   registerReaderTabPanel();
 
+  registerMenu();
+
+  registerPrompt();
+
   await Promise.all(
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
   );
@@ -93,9 +97,6 @@ async function onMainWindowLoad(win: Window): Promise<void> {
   (win as any).MozXULElement.insertFTLIfNeeded(
     `${config.addonRef}-mainWindow.ftl`,
   );
-
-  registerMenu();
-  registerPrompt();
 
   win.document.addEventListener("focusout", (ev) => {
     if (ev.target !== win.document) {
@@ -160,16 +161,16 @@ function onNotify(
 }
 
 function onPrefsLoad(event: Event) {
-  registerPrefsScripts((event.target as any).ownerGlobal);
+  registerPrefsScripts((event.target as Element).ownerDocument!.defaultView!);
 }
 
-function onShortcuts(type: string) {
+function onShortcuts(type: string, win?: _ZoteroTypes.MainWindow) {
   switch (type) {
     case "library":
       {
+        const pane = win?.ZoteroPane ?? Zotero.getActiveZoteroPane();
         addon.hooks.onTranslateInBatch(
-          Zotero.getActiveZoteroPane()
-            .getSelectedItems(true)
+          (pane?.getSelectedItems(true) ?? [])
             .map((id) => addTranslateTitleTask(id, true))
             .filter((task) => task) as TranslateTask[],
           { noDisplay: true, noCache: true },
